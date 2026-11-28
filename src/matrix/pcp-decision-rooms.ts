@@ -1,7 +1,7 @@
 import { object } from "./pcp-sync-observation.js";
 
 export const decisionRoomsFilter = {
-  room:{include_leave:false,timeline:{limit:0,types:[]},state:{types:["m.room.create","m.room.name","m.space.child"]},
+  room:{include_leave:false,timeline:{limit:0,types:[]},state:{types:["m.room.create","m.room.name"]},
     ephemeral:{types:[]},account_data:{types:[]}},
   presence:{types:[]},account_data:{types:["m.direct"]},
 };
@@ -36,7 +36,6 @@ export function decisionRoomsSnapshot(value:unknown, joined:unknown, now=Date.no
     if(!Array.isArray(ids)||!ids.every(roomId))return null;
     for(const id of ids)if(expected.has(id))direct.add(id);
   }
-  const rooms=new Map<string,{space:boolean,name:unknown,children:string[]}>();
   for(const id of roomIds){
     const info=observedRooms[id];
     if(!object(info)||!object(info.state))return null;
@@ -46,15 +45,8 @@ export function decisionRoomsSnapshot(value:unknown, joined:unknown, now=Date.no
     if(create.length!==1||!object(create[0].content))return null;
     const names=state.filter(e=>e.type==="m.room.name"&&e.state_key==="");
     if(names.length>1)return null;
-    const children=state.filter(e=>e.type==="m.space.child"&&roomId(e.state_key)&&
-      object(e.content)&&Array.isArray(e.content.via)&&e.content.via.some(server=>typeof server==="string"&&server.length>0));
-    rooms.set(id,{space:create[0].content.type==="m.space",name:names[0]?.content?.name,children:children.map(e=>e.state_key)});
-  }
-  for(const space of rooms.values())if(space.space){
-    for(const id of space.children){
-      const child=rooms.get(id);
-      if(child&&!child.space&&typeof child.name==="string"&&child.name.trim().toLowerCase()==="announcements")announcements.add(id);
-    }
+    const name=names[0]?.content?.name;
+    if(create[0].content.type!=="m.space"&&typeof name==="string"&&name.toLowerCase().includes("announcements"))announcements.add(id);
   }
   return {schema:"matrix-decision-rooms-v1",observed_at:now,direct:[...direct].sort(),announcements:[...announcements].sort()};
 }

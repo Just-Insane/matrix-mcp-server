@@ -12,16 +12,18 @@ function wire(rooms:Record<string,ReturnType<typeof room>>, direct:unknown){
  return {next_batch:"opaque",rooms:{join:rooms},account_data:{events:[{type:"m.direct",content:direct}]}};
 }
 
-test("trusted account m.direct and joined-space canonical name only",()=>{
+test("authoritative announcements names qualify only in joined non-Space rooms",()=>{
   const rooms={"!dm:x":room(),"!two-members:x":room(),
-    "!space:x":room(undefined,[child("!ann:x"),child("!not-exact:x"),child("!left:x"),event("m.space.child","!invalid:x",{})]),
-    "!ann:x":room(" ANNOUNCEMENTS "),"!not-exact:x":room("Project Announcements"),
-    "!invalid:x":room("Announcements"),"!orphan:x":room("Announcements")};
+    "!space:x":room("Space Announcements",[child("!left:x")]),
+    "!exact:x":room("Announcements"),"!prefix:x":room("Project Announcements"),
+    "!suffix:x":room("ANNOUNCEMENTS and updates"),"!both:x":room("Project aNnOuNcEmEnTs feed"),
+    "!general:x":room("General"),"!near:x":room("Project Announcement")};
   assert.deepEqual(decisionRoomsSnapshot(wire(rooms,{"@peer:x":["!dm:x","!left:x","!dm:x"]}),Object.keys(rooms),1234),
-    {schema:"matrix-decision-rooms-v1",observed_at:1234,direct:["!dm:x"],announcements:["!ann:x"]});
-  const next={...rooms,"!ann:x":room("Archive")};
-  assert.deepEqual(decisionRoomsSnapshot(wire(next,{"@peer:x":["!two-members:x"]}),Object.keys(next),2345),
-    {schema:"matrix-decision-rooms-v1",observed_at:2345,direct:["!two-members:x"],announcements:[]});
+    {schema:"matrix-decision-rooms-v1",observed_at:1234,direct:["!dm:x"],announcements:["!both:x","!exact:x","!prefix:x","!suffix:x"]});
+  const next={...rooms,"!exact:x":room("Archive")};
+  assert.deepEqual(decisionRoomsSnapshot(wire(next,{}),Object.keys(next),2345),
+    {schema:"matrix-decision-rooms-v1",observed_at:2345,direct:[],announcements:["!both:x","!prefix:x","!suffix:x"]});
+  assert.deepEqual(decisionRoomsFilter.room.state.types,["m.room.create","m.room.name"]);
 });
 test("incomplete membership, creation state or account data cannot replace policy",()=>{
   const rooms={"!dm:x":room()};
