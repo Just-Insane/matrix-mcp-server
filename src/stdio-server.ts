@@ -63,7 +63,9 @@ if (!process.env.MCP_CHILD) {
     await server.connect(transport);
     console.error("matrix-mcp-server running on stdio");
     // Start auto-sync loop — pushes Matrix events into the message queue
-    startAutoSync().catch((err) => console.error("[autoSync] Failed to start:", err));
+    if (process.env.MATRIX_COORDINATION_MODE !== "true") {
+      startAutoSync().catch((err) => console.error("[autoSync] Failed to start:", err));
+    }
     // Notify Claude Code to re-fetch the tool list (handles hot reload).
     setTimeout(() => server.sendToolListChanged(), 100);
   }

@@ -21,6 +21,7 @@ import { registerMessageActionTools } from "./tools/tier1/message-actions.js";
 import { registerServerAdminTools } from "./tools/tier1/server-admin.js";
 import { registerThreadMessageTools } from "./tools/tier1/thread-messages.js";
 import { isRetainedReadMode } from "./matrix/retained-session.js";
+import { registerCoordinationTools } from "./tools/coordination.js";
 
 /**
  * Create a protocol server instance for one MCP transport.
@@ -44,6 +45,12 @@ export function createServer(): McpServer {
       },
     }
   );
+
+  if (process.env.MATRIX_COORDINATION_MODE === "true") {
+    if (isRetainedReadMode()) throw new Error("Coordination mode requires an independent session");
+    registerCoordinationTools(server);
+    return server;
+  }
 
   // Tier 0: Read-only Matrix tools
   registerRoomTools(server);        // list-joined-rooms, get-room-info, get-room-members

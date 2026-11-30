@@ -7,7 +7,11 @@ import { PCP_SELECTION_KEY, PcpSyncHandoff, type PcpLegacyStart } from "./pcp-sy
 import { canonicalJson, freezeSelection, type PcpSyncSelection } from "./pcp-sync-observation.js";
 
 const DATA_DIR = process.env.MATRIX_DATA_DIR ?? path.join(process.cwd(), ".data");
-if (!isRetainedReadMode()) mkdirSync(DATA_DIR, { recursive: true });
+if (process.env.MATRIX_COORDINATION_MODE === "true" &&
+    (!process.env.MATRIX_DATA_DIR || !path.isAbsolute(process.env.MATRIX_DATA_DIR) || isRetainedReadMode())) {
+  throw new Error("Coordination mode requires an explicit independent data directory and session");
+}
+if (!isRetainedReadMode() && process.env.MATRIX_COORDINATION_MODE !== "true") mkdirSync(DATA_DIR, { recursive: true });
 const DB_PATH = path.join(DATA_DIR, "message-queue.db");
 
 export interface QueuedMessage {

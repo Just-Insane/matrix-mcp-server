@@ -17,14 +17,23 @@ import { createMatrixHttpsAgent } from "./https-agent.js";
 import { isRetainedReadMode, validateRetainedReadEnvironment, assertRetainedClientConfig,
   getCryptoDatabasePrefix } from "./retained-session.js";
 import { retainedReadFetch } from "./retained-read-fetch.js";
+import { coordinationSyncFilter } from "./coordination-sync.js";
 import { assertNativeSelection, retainSyncFetch, PcpSyncMemoryStore, freezePcpLegacyStart,
   type PcpSyncHandoff, type PcpLegacyStart } from "./pcp-sync-handoff.js";
 import { canonicalJson, digest, freezeSelection, type PcpSyncSelection } from "./pcp-sync-observation.js";
 
 // Install SQLite-backed IndexedDB before any crypto init.
 // Uses MATRIX_DATA_DIR env var, defaults to .data/ in cwd.
+if (process.env.MATRIX_COORDINATION_MODE === "true" &&
+    (!process.env.MATRIX_DATA_DIR || !path.isAbsolute(process.env.MATRIX_DATA_DIR) || isRetainedReadMode())) {
+  throw new Error("Coordination mode requires an explicit independent data directory and session");
+}
 const DATA_DIR = process.env.MATRIX_DATA_DIR ?? path.join(process.cwd(), ".data");
-const retainedSession = isRetainedReadMode() ? validateRetainedReadEnvironment() : null;
+// Coordination uses the same fail-closed session and crypto protections as the
+// retained reader, but remains a separate process with independently provisioned
+// credentials and state. Never bootstrap or migrate a coordination store here.
+const retainedSession = (isRetainedReadMode() || process.env.MATRIX_COORDINATION_MODE === "true")
+  ? validateRetainedReadEnvironment() : null;
 if (!retainedSession) {
   mkdirSync(DATA_DIR, { recursive: true });
   runMigrations(DATA_DIR);
@@ -785,7 +794,12 @@ async function createMatrixClientUncached(
     // pollTimeout: server-side /sync long-poll timeout. Default is 30s, but reverse
     // proxies often have short idle timeouts that race with it. 10s is conservative
     // but ensures the /sync response arrives before any proxy kills the connection.
-    await client.startClient({ initialSyncLimit: 20, pollTimeout: 10_000 });
+    let coordinationFilter: sdk.Filter | undefined;
+    if (process.env.MATRIX_COORDINATION_MODE === "true") {
+      coordinationFilter = coordinationSyncFilter(userId, process.env.MATRIX_COORDINATION_ROOM_ID);
+    }
+    await client.startClient({ initialSyncLimit: 20, pollTimeout: 10_000,
+      ...(coordinationFilter ? { filter: coordinationFilter, disablePresence: true } : {}) });
 
     // Wait until sync is usable. startClient() can emit PREPARED before its
     // promise settles, so subscribe and re-check the current state atomically.
