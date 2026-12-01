@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { registerCoordinationTools, sendCoordinationMessage } from "../src/tools/coordination.js";
+import { registerCoordinationTools, sendCoordinationMessage, acknowledgeCoordinationMessage } from "../src/tools/coordination.js";
 
 const roomId = "!coordination:example.org";
 const user = "@assistant:example.org";
@@ -30,6 +30,21 @@ test("coordination exposes only fixed-room read and thread send", () => {
     else process.env.MATRIX_COORDINATION_ROOM_ID = previous;
   }
   assert.deepEqual(names, ["coordination-read", "coordination-send-thread"]);
+});
+test("only opted-in coordination deployments register the fixed reaction", () => {
+  const names: string[] = [];
+  const previousRoom = process.env.MATRIX_COORDINATION_ROOM_ID;
+  const previousFlag = process.env.MATRIX_COORDINATION_ACKNOWLEDGE;
+  process.env.MATRIX_COORDINATION_ROOM_ID = roomId;
+  process.env.MATRIX_COORDINATION_ACKNOWLEDGE = "true";
+  try { registerCoordinationTools({ registerTool: (name: string) => names.push(name) } as any); }
+  finally {
+    if (previousRoom === undefined) delete process.env.MATRIX_COORDINATION_ROOM_ID;
+    else process.env.MATRIX_COORDINATION_ROOM_ID = previousRoom;
+    if (previousFlag === undefined) delete process.env.MATRIX_COORDINATION_ACKNOWLEDGE;
+    else process.env.MATRIX_COORDINATION_ACKNOWLEDGE = previousFlag;
+  }
+  assert.deepEqual(names, ["coordination-read", "coordination-send-thread", "coordination-acknowledge"]);
 });
 test("coordination requires a room fixed in server configuration", () => {
   const previous = process.env.MATRIX_COORDINATION_ROOM_ID;
@@ -82,6 +97,34 @@ test("uncertain delivery is held and never retried through the SDK", async () =>
   const send = () => sendCoordinationMessage(client, roomId, "$root", "hello", "uncertain-op", user, dir);
   await assert.rejects(send(), /SEND_OUTCOME_UNCERTAIN/);
   await assert.rejects(send(), /SEND_OUTCOME_UNCERTAIN/);
+  assert.equal(sends.length, 1);
+});
+
+test("thumbs-up targets the exact native message and deduplicates per identity", async () => {
+  const { client, sends } = fakeClient();
+  const fetchOriginal = client.fetchRoomEvent;
+  client.fetchRoomEvent = async (room, event) => event === "$sent" ? {
+    room_id: room, event_id: event, type: "m.reaction", sender: user,
+    content: { "m.relates_to": { rel_type: "m.annotation", event_id: "$message", key: "👍" } },
+  } : fetchOriginal(room, event);
+  const dir = dataDir();
+  const ack = () => acknowledgeCoordinationMessage(client, roomId, "$message", user, dir);
+  assert.deepEqual(await ack(), { event_id: "$sent", verified: true });
+  assert.deepEqual(await ack(), { event_id: "$sent", duplicate: true, verified: true });
+  assert.equal(sends.length, 1);
+  assert.deepEqual(sends[0].slice(0, 3), [roomId, "m.reaction", {
+    "m.relates_to": { rel_type: "m.annotation", event_id: "$message", key: "👍" },
+  }]);
+});
+
+test("thumbs-up rejects out-of-room targets and cannot confirm a mismatched readback", async () => {
+  const outside = fakeClient("!outside:example.org");
+  await assert.rejects(acknowledgeCoordinationMessage(outside.client, roomId, "$message", user, dataDir()), /INVALID_EVENT_RESPONSE/);
+  assert.equal(outside.sends.length, 0);
+  const { client, sends } = fakeClient();
+  const dir = dataDir();
+  await assert.rejects(acknowledgeCoordinationMessage(client, roomId, "$message", user, dir), /SEND_OUTCOME_UNCERTAIN/);
+  await assert.rejects(acknowledgeCoordinationMessage(client, roomId, "$message", user, dir), /SEND_OUTCOME_UNCERTAIN/);
   assert.equal(sends.length, 1);
 });
 

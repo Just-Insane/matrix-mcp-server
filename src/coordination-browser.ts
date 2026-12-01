@@ -13,6 +13,7 @@ const env = z
     COORDINATION_BROWSER_SUBJECT: z.string().min(1),
     COORDINATION_BROWSER_PERSONA: z.enum(["Séra", "Nyx"]),
     COORDINATION_BROWSER_DB: z.string().startsWith("/"),
+    MATRIX_COORDINATION_ACKNOWLEDGE: z.enum(["true", "false"]).default("false"),
     COORDINATION_BROWSER_PORT: z.coerce.number().int().positive(),
     COORDINATION_UPSTREAM_PORT: z.coerce.number().int().positive(),
     MATRIX_COORDINATION_CALLER_TOKEN: z.string().min(43),
@@ -280,7 +281,12 @@ app.get("/", async (req, res) => {
         escaped(event.timestamp) +
         "</small><p>" +
         escaped(event.body) +
-        '</p><details><summary>Reply in thread</summary><form method="post" action="/reply"><input type="hidden" name="root" value="' +
+        "</p>" +
+        (env.MATRIX_COORDINATION_ACKNOWLEDGE === "true"
+          ? '<form method="post" action="/acknowledge"><input type="hidden" name="event" value="' +
+            escaped(event.eventId) + '"><button>Acknowledge 👍</button></form>'
+          : "") +
+        '<details><summary>Reply in thread</summary><form method="post" action="/reply"><input type="hidden" name="root" value="' +
         escaped(thread) +
         '"><input type="hidden" name="op" value="' +
         randomBytes(24).toString("base64url") +
@@ -295,6 +301,28 @@ app.get("/", async (req, res) => {
       body +
       '<form method="post" action="/sign-out"><button>Sign out</button></form>',
   );
+});
+app.post("/acknowledge", async (req, res) => {
+  if (env.MATRIX_COORDINATION_ACKNOWLEDGE !== "true") {
+    res.sendStatus(404);
+    return;
+  }
+  if (!authenticated(sessionKey(req))) {
+    res.sendStatus(401);
+    return;
+  }
+  const fields = z.object({ event: z.string().startsWith("$").max(512) }).strict().safeParse(req.body);
+  if (!fields.success) {
+    res.sendStatus(400);
+    return;
+  }
+  try {
+    const result = await call("coordination-acknowledge", { eventId: fields.data.event });
+    if (result.verified !== true) throw new Error("ACKNOWLEDGMENT_UNCONFIRMED");
+    page(res, '<p>Acknowledged 👍.</p><a href="/">Return to the room</a>');
+  } catch {
+    page(res, '<p>The reaction could not be confirmed.</p><a href="/">Check room</a>', 502);
+  }
 });
 app.post("/reply", async (req, res) => {
   if (!authenticated(sessionKey(req))) {
