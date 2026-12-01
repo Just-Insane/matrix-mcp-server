@@ -15,6 +15,14 @@ function configuredRoom(): string {
   return room;
 }
 
+type ThreadRelation = "m.thread" | "io.element.thread";
+
+function configuredThreadRelation(value = process.env.MATRIX_COORDINATION_THREAD_RELATION): ThreadRelation {
+  if (value === undefined || value === "m.thread") return "m.thread";
+  if (value === "io.element.thread") return value;
+  throw new Error("COORDINATION_THREAD_RELATION_INVALID");
+}
+
 async function clientForCoordination() {
   const homeserver = process.env.MATRIX_HOMESERVER_URL ?? "";
   const user = process.env.MATRIX_USER_ID ?? "";
@@ -34,7 +42,7 @@ function hash(value: string) { return createHash("sha256").update(value).digest(
 /** Persist a reservation before sending. An interrupted send is deliberately held
  * until its outcome has been reconciled; replay never creates a second event. */
 export async function sendCoordinationMessage(client: any, roomId: string, root: string, message: string,
-  operationId: string, userId: string, dataDir: string) {
+  operationId: string, userId: string, dataDir: string, relation: ThreadRelation = "m.thread") {
   if (!operationId || operationId.length > 128 || !userId || !path.isAbsolute(dataDir)) throw new Error("INVALID_OPERATION");
   const rootEvent = await readRoomEvent(client, roomId, root);
   if (rootEvent.status !== "available" || rootEvent.threadRootEventId) throw new Error("INVALID_THREAD_ROOT");
@@ -64,7 +72,7 @@ export async function sendCoordinationMessage(client: any, roomId: string, root:
   try {
     result = await client.sendEvent(roomId, "m.room.message", {
       msgtype: "m.text", body: message,
-      "m.relates_to": { rel_type: "io.element.thread", event_id: root,
+      "m.relates_to": { rel_type: relation, event_id: root,
         "m.in_reply_to": { event_id: root }, is_falling_back: true },
     }, txnId);
   } catch { throw new Error("SEND_OUTCOME_UNCERTAIN"); }
@@ -82,6 +90,7 @@ export async function sendCoordinationMessage(client: any, roomId: string, root:
 
 export const registerCoordinationTools: ToolRegistrationFunction = (server) => {
   const roomId = configuredRoom();
+  const threadRelation = configuredThreadRelation();
   const run = async (fn: (client: Awaited<ReturnType<typeof clientForCoordination>>) => Promise<unknown>) => {
     try {
       const client = await clientForCoordination();
@@ -112,5 +121,5 @@ export const registerCoordinationTools: ToolRegistrationFunction = (server) => {
     annotations: { readOnlyHint: false, idempotentHint: false, openWorldHint: true },
   }, (args: { threadRootEventId: string; message: string; operationId: string }) => run(client =>
     sendCoordinationMessage(client, roomId, args.threadRootEventId, args.message, args.operationId,
-      process.env.MATRIX_USER_ID ?? "", process.env.MATRIX_DATA_DIR ?? "")));
+      process.env.MATRIX_USER_ID ?? "", process.env.MATRIX_DATA_DIR ?? "", threadRelation)));
 };

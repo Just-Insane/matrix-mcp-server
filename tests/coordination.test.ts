@@ -42,8 +42,17 @@ test("sends only inside the fixed room with an explicit thread root", async () =
   await sendCoordinationMessage(client, roomId, "$root", "hello", "operation", user, dataDir());
   assert.equal(sends.length, 1);
   assert.equal(sends[0][0], roomId);
-  assert.equal(sends[0][2]["m.relates_to"].event_id, "$root");
+  assert.deepEqual(sends[0][2]["m.relates_to"], {
+    rel_type: "m.thread", event_id: "$root",
+    "m.in_reply_to": { event_id: "$root" }, is_falling_back: true,
+  });
 });
+test("supports expressly configured Dendrite legacy thread format", async () => {
+  const { client, sends } = fakeClient();
+  await sendCoordinationMessage(client, roomId, "$root", "hello", "legacy", user, dataDir(), "io.element.thread");
+  assert.equal(sends[0][2]["m.relates_to"].rel_type, "io.element.thread");
+});
+
 test("rejects a root from another room or an existing reply before sending", async () => {
   for (const fixture of [fakeClient("!other:example.org"), fakeClient(roomId, { rel_type: "m.thread", event_id: "$another" })]) {
     await assert.rejects(sendCoordinationMessage(fixture.client, roomId, "$root", "hello", "operation", user, dataDir()));

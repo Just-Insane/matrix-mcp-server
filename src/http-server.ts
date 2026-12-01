@@ -13,6 +13,7 @@ import { OAuthMetadata } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { ProxyOAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/providers/proxyProvider.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import routes from "./routes.js";
+import { coordinationCallerGuard } from "./auth/coordination-caller.js";
 import { verifyAccessToken } from "./auth/verifyAccessToken.js";
 import { shutdownAllClients } from "./matrix/clientCache.js";
 
@@ -44,6 +45,10 @@ if (corsAllowedOrigins) {
 const PORT = parseInt(process.env.PORT || "3000");
 const HOST = process.env.HOST || "127.0.0.1";
 const ENABLE_OAUTH = process.env.ENABLE_OAUTH === "true";
+const coordinationHttp = process.env.MATRIX_COORDINATION_MODE === "true";
+if (coordinationHttp && (ENABLE_OAUTH || process.env.ENABLE_TOKEN_EXCHANGE === "true")) {
+  throw new Error("Coordination HTTP cannot use OAuth or token exchange");
+}
 const ENABLE_HTTPS = process.env.ENABLE_HTTPS === "true";
 const SSL_KEY_PATH = process.env.SSL_KEY_PATH;
 const SSL_CERT_PATH = process.env.SSL_CERT_PATH;
@@ -137,6 +142,9 @@ if (
     }),
     routes
   );
+} else if (coordinationHttp) {
+  app.use("/mcp", coordinationCallerGuard(process.env.MATRIX_COORDINATION_CALLER_TOKEN,
+    process.env.MATRIX_ACCESS_TOKEN), routes);
 } else {
   // No OAuth - direct access to MCP endpoint
   app.use("/mcp", routes);
