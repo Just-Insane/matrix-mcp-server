@@ -48,7 +48,7 @@ app.use(
 app.use((req, res, next) => {
   res.set({
     "Cache-Control": "private, no-store",
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy":
       "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
@@ -58,6 +58,13 @@ app.use((req, res, next) => {
     return;
   }
   if (req.method === "POST" && req.headers.origin !== origin.origin) {
+    // Log only the failure category. Cookies, grant codes, messages and raw origins stay private.
+    const category = !req.headers.origin
+      ? "missing"
+      : req.headers.origin === "null"
+        ? "opaque"
+        : "foreign";
+    console.warn("Rejected browser form origin:", category);
     res.sendStatus(403);
     return;
   }
