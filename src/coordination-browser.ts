@@ -43,7 +43,7 @@ const cookieOptions = {
 const app = express();
 app.disable("x-powered-by");
 app.use(
-  express.urlencoded({ extended: false, limit: "48kb", parameterLimit: 4 }),
+  express.urlencoded({ extended: false, limit: "128kb", parameterLimit: 4 }),
 );
 app.use((req, res, next) => {
   res.set({
@@ -106,6 +106,7 @@ type Pending = {
   until: number;
   approved?: boolean;
   controller: AbortController;
+  requester: string;
 };
 const pending = new Map<string, Pending>();
 const maxPending = 12;
@@ -158,7 +159,14 @@ app.post("/sign-in", async (req, res) => {
     res.redirect(303, "/");
     return;
   }
-  if (pending.size >= maxPending) {
+  // The sole public upstream is Cloudflare Tunnel. Do not trust caller-supplied X-Forwarded-For.
+  const requester = digest(
+    req.get("cf-connecting-ip") || req.socket.remoteAddress || "local",
+  );
+  const clientPending = [...pending.values()].filter(
+    (item) => item.requester === requester,
+  ).length;
+  if (pending.size >= maxPending || clientPending >= 2) {
     page(res, "<p>Sign-in is busy. Try again shortly.</p>", 429);
     return;
   }
@@ -169,6 +177,7 @@ app.post("/sign-in", async (req, res) => {
     verify: "",
     until: Date.now() + 15 * 60_000,
     controller: new AbortController(),
+    requester,
   };
   pending.set(key, entry);
   try {
@@ -245,6 +254,14 @@ app.get("/", async (req, res) => {
       }),
     )
     .parse(result.events);
+  const inaccessible = events.filter(
+    (event) => event.status === "encrypted_unavailable",
+  ).length;
+  const historyNotice = inaccessible
+    ? "<p>" +
+      inaccessible +
+      " encrypted messages on this page could not be decrypted.</p>"
+    : "";
   const body = events
     .filter((event) => event.status === "available")
     .map((event) => {
@@ -267,6 +284,7 @@ app.get("/", async (req, res) => {
   page(
     res,
     '<a href="/">Refresh messages</a>' +
+      historyNotice +
       body +
       '<form method="post" action="/sign-out"><button>Sign out</button></form>',
   );
@@ -326,6 +344,14 @@ app.use(
     res: express.Response,
     _next: express.NextFunction,
   ) => {
+    if (
+      _error instanceof Error &&
+      "status" in _error &&
+      _error.status === 413
+    ) {
+      res.sendStatus(413);
+      return;
+    }
     page(res, "<p>The room is temporarily unavailable.</p>", 503);
   },
 );
