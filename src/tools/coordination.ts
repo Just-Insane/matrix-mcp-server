@@ -46,8 +46,38 @@ export async function sendCoordinationMessage(client: any, roomId: string, root:
   if (!operationId || operationId.length > 128 || !userId || !path.isAbsolute(dataDir)) throw new Error("INVALID_OPERATION");
   const rootEvent = await readRoomEvent(client, roomId, root);
   if (rootEvent.status !== "available" || rootEvent.threadRootEventId) throw new Error("INVALID_THREAD_ROOT");
-  const txnId = `coord_${hash(JSON.stringify([userId, operationId]))}`;
-  const digest = hash(JSON.stringify([roomId, root, message]));
+  const content = {
+    msgtype: "m.text", body: message,
+    "m.relates_to": { rel_type: relation, event_id: root,
+      "m.in_reply_to": { event_id: root }, is_falling_back: true },
+  };
+  return sendOnce(client, roomId, "m.room.message", content, operationId, userId, dataDir,
+    hash(JSON.stringify([roomId, root, message])));
+}
+
+export async function acknowledgeCoordinationMessage(client: any, roomId: string, eventId: string,
+  userId: string, dataDir: string) {
+  if (!userId || !path.isAbsolute(dataDir)) throw new Error("INVALID_OPERATION");
+  const target = await readRoomEvent(client, roomId, eventId);
+  if (target.status !== "available" || target.sender === userId) throw new Error("INVALID_REACTION_TARGET");
+  const annotation = { rel_type: "m.annotation", event_id: eventId, key: "👍" };
+  const digest = hash(JSON.stringify([roomId, "m.reaction", annotation]));
+  const result = await sendOnce(client, roomId, "m.reaction", { "m.relates_to": annotation },
+    digest, userId, dataDir, digest, "coord_ack_");
+  try {
+    const event = await client.fetchRoomEvent(roomId, result.event_id);
+    const relation = event.content?.["m.relates_to"];
+    if ((event.room_id && event.room_id !== roomId) || event.event_id !== result.event_id ||
+        event.type !== "m.reaction" || event.sender !== userId ||
+        relation?.rel_type !== annotation.rel_type || relation?.event_id !== annotation.event_id ||
+        relation?.key !== annotation.key) throw new Error("REACTION_MISMATCH");
+  } catch { throw new Error("SEND_OUTCOME_UNCERTAIN"); }
+  return { ...result, verified: true };
+}
+
+async function sendOnce(client: any, roomId: string, eventType: string, content: object,
+  operationId: string, userId: string, dataDir: string, digest: string, prefix = "coord_") {
+  const txnId = `${prefix}${hash(JSON.stringify([userId, operationId]))}`;
   const dir = path.join(dataDir, "coordination-operations");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // Persist creation of the journal directory before relying on its entries.
@@ -70,11 +100,7 @@ export async function sendCoordinationMessage(client: any, roomId: string, root:
   try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
   let result: any;
   try {
-    result = await client.sendEvent(roomId, "m.room.message", {
-      msgtype: "m.text", body: message,
-      "m.relates_to": { rel_type: relation, event_id: root,
-        "m.in_reply_to": { event_id: root }, is_falling_back: true },
-    }, txnId);
+    result = await client.sendEvent(roomId, eventType, content, txnId);
   } catch { throw new Error("SEND_OUTCOME_UNCERTAIN"); }
   if (!result || typeof result.event_id !== "string" || !result.event_id) throw new Error("SEND_OUTCOME_UNCERTAIN");
   try {
@@ -122,4 +148,14 @@ export const registerCoordinationTools: ToolRegistrationFunction = (server) => {
   }, (args: { threadRootEventId: string; message: string; operationId: string }) => run(client =>
     sendCoordinationMessage(client, roomId, args.threadRootEventId, args.message, args.operationId,
       process.env.MATRIX_USER_ID ?? "", process.env.MATRIX_DATA_DIR ?? "", threadRelation)));
+  if (process.env.MATRIX_COORDINATION_ACKNOWLEDGE === "true") {
+    server.registerTool("coordination-acknowledge", {
+      title: "Acknowledge an Agent Coordination Message",
+      description: "React 👍 once to an exact message in the fixed room as the configured assistant identity.",
+      inputSchema: { eventId: z.string().startsWith("$").max(512) },
+      annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
+    }, (args: { eventId: string }) => run(client => acknowledgeCoordinationMessage(
+      client, roomId, args.eventId, process.env.MATRIX_USER_ID ?? "", process.env.MATRIX_DATA_DIR ?? "")));
+  }
+
 };
