@@ -173,6 +173,20 @@ test("threaded create rechecks encryption readiness after retrieving the root", 
   assert.deepEqual(requests, []);
 });
 
+test("room eviction just before send holds the reserved operation without sending", async t => {
+  const { binding, client, requests } = fixture(t);
+  let roomChecks = 0;
+  const ops = createScopedMessageOperations({
+    ...client,
+    getRoom: (room: string) => ++roomChecks === 1 ? client.getRoom(room) : null,
+  } as never, binding);
+  await assert.rejects(ops.create("blocked", "create"), /SEND_OUTCOME_UNCERTAIN/);
+  assert.equal(roomChecks, 2);
+  await assert.rejects(ops.create("blocked", "create"), /SEND_OUTCOME_UNCERTAIN/);
+  assert.equal(roomChecks, 2);
+  assert.deepEqual(requests, []);
+});
+
 test("CRUD MCP registration is exclusive and rejects actor, room and admin inputs", async t => {
   const flag = "MATRIX_COORDINATION_MESSAGE_CRUD";
   const previousFlag = process.env[flag];
