@@ -32,6 +32,9 @@ import { registerCoordinationTools } from "./tools/coordination.js";
  * clientCache; only the MCP protocol object is request-scoped.
  */
 export function createServer(): McpServer {
+  if (process.env.MATRIX_COORDINATION_MESSAGE_CRUD === "true" && process.env.MATRIX_COORDINATION_MODE !== "true") {
+    throw new Error("Message CRUD requires coordination mode");
+  }
   const server = new McpServer(
     {
       name: "matrix-mcp-server",
