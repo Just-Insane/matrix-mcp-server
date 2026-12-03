@@ -27,3 +27,26 @@ test("coordination HTTP guard admits only its own bearer credential", () => {
     assert.equal(status, allowed ? undefined : 401);
   }
 });
+
+test("dedicated coordination routes reject each other's bearer credentials", () => {
+  const routes = [
+    { caller: "A".repeat(43), matrixAccess: "B".repeat(43) },
+    { caller: "C".repeat(43), matrixAccess: "D".repeat(43) },
+  ];
+
+  for (const route of routes) {
+    const guard = coordinationCallerGuard(route.caller, route.matrixAccess);
+    for (const presented of routes) {
+      const callerOnly = presented === route;
+      let forwarded = false;
+      let response: number | undefined;
+      guard(
+        { get: () => `Bearer ${presented.caller}` } as any,
+        { set: () => {}, sendStatus: (code: number) => { response = code; } } as any,
+        () => { forwarded = true; },
+      );
+      assert.equal(forwarded, callerOnly);
+      assert.equal(response, callerOnly ? undefined : 401);
+    }
+  }
+});

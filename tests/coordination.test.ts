@@ -22,14 +22,23 @@ function fakeClient(rootRoom = roomId, relation?: object) {
 }
 test("coordination exposes only fixed-room read and thread send", () => {
   const names: string[] = [];
+  let sendFields: string[] | undefined;
   const previous = process.env.MATRIX_COORDINATION_ROOM_ID;
   process.env.MATRIX_COORDINATION_ROOM_ID = roomId;
-  try { registerCoordinationTools({ registerTool: (name: string) => names.push(name) } as any); }
+  try {
+    registerCoordinationTools({
+      registerTool: (name: string, contract: { inputSchema: object }) => {
+        names.push(name);
+        if (name === "coordination-send-thread") sendFields = Object.keys(contract.inputSchema).sort();
+      },
+    } as any);
+  }
   finally {
     if (previous === undefined) delete process.env.MATRIX_COORDINATION_ROOM_ID;
     else process.env.MATRIX_COORDINATION_ROOM_ID = previous;
   }
   assert.deepEqual(names, ["coordination-read", "coordination-send-thread"]);
+  assert.deepEqual(sendFields, ["message", "operationId", "threadRootEventId"]);
 });
 test("only opted-in coordination deployments register the fixed reaction", () => {
   const names: string[] = [];
