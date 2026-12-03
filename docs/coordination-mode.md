@@ -61,3 +61,27 @@ thread-reply forms use the per-assistant MCP route. The browser never receives
 the MCP or Matrix access token. Browser sessions expire after 30 days or on
 sign-out. Removing their SQLite entries revokes them. Pending codes expire
 and are discarded when the process restarts.
+
+## Scoped message CRUD candidate
+
+`MATRIX_COORDINATION_MESSAGE_CRUD=true` requires coordination mode and selects
+exactly four tools. Provision Matrix — Evie delegated, Matrix — Séra, and
+Matrix — Nyx as separate processes with independent HTTP caller credentials,
+configured Matrix identities, devices, and private stores. Each process serves
+one approved room. Neither tool arguments nor headers choose a room or actor.
+
+| Tool | Input and result |
+| --- | --- |
+| `coordination-create-message` | `message`, `operationId`, optional `threadRootEventId`. Posts plain text or replies to an available event root in the configured room. Returns the provider event ID. |
+| `coordination-read-message` | `eventId`. Returns an exact original, replacement event, or redaction marker only for the configured actor. Reading a replacement uses the distinct event ID from the edit receipt. |
+| `coordination-edit-message` | `eventId`, `message`, `operationId`. Replaces an available original plain-text message owned by the actor. Returns the replacement event ID. |
+| `coordination-redact-message` | `eventId`, `operationId`. Redacts an available original message owned by the actor. Returns the redaction event ID. |
+
+These tools use the existing stable operation journal. An exact replay returns
+the recorded receipt. A changed request conflicts, and an uncertain send stays
+held. Create and edit require a joined room in the live SDK cache and enabled
+room encryption confirmed by the crypto backend. Matrix redaction removes
+visible content according to server policy.
+Tool registration and a local test establish the contract only. Each client
+still needs separately qualified authentication, encrypted-room behavior, and
+the caller's normal write confirmation before enabling this mode.

@@ -98,11 +98,12 @@ export async function readRoomHistory(
   };
 }
 
-export async function readRoomEvent(client: LookupClient, roomId: string, eventId: string) {
+export async function readRoomEvent(client: LookupClient, roomId: string, eventId: string, expectedSender?: string) {
   await requireJoinedRoom(client, roomId);
   const raw = await client.fetchRoomEvent(roomId, eventId);
   if (raw.event_id !== eventId || (raw.room_id && raw.room_id !== roomId)) {
     throw new Error("INVALID_EVENT_RESPONSE");
   }
+  if (expectedSender && (raw.sender !== expectedSender || "state_key" in raw)) throw new Error("MESSAGE_UNAVAILABLE");
   return describeRoomEvent(client, roomId, client.getEventMapper()({ ...raw, room_id: roomId }));
 }
