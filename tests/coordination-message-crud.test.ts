@@ -27,7 +27,9 @@ function fixture(t: TestContext, userId = actorIds[0]) {
   const client = {
     getUserId: () => userId,
     getCrypto: () => ({ isEncryptionEnabledInRoom: async (room: string) => room === roomId }),
-    getRoom: (room: string) => room === roomId ? { getMyMembership: () => "join" } : null,
+    getRoom: (room: string) => room === roomId
+      ? { getMyMembership: () => "join", hasEncryptionStateEvent: () => true }
+      : null,
     getJoinedRooms: async () => ({ joined_rooms: [roomId] }),
     fetchRoomEvent: async (room: string, id: string) => {
       assert.equal(room, roomId);
@@ -142,6 +144,7 @@ test("create and edit never enter the SDK send path without a joined live room a
   save("$own");
   for (const candidate of [
     { ...client, getRoom: () => null },
+    { ...client, getRoom: () => ({ getMyMembership: () => "join", hasEncryptionStateEvent: () => false }) },
     { ...client, getCrypto: () => undefined },
     { ...client, getCrypto: () => ({ isEncryptionEnabledInRoom: async () => false }) },
   ]) {
@@ -149,6 +152,24 @@ test("create and edit never enter the SDK send path without a joined live room a
     await assert.rejects(ops.create("blocked", "create"), /ROOM_ENCRYPTION_UNAVAILABLE/);
     await assert.rejects(ops.edit("$own", "blocked", "edit"), /ROOM_ENCRYPTION_UNAVAILABLE/);
   }
+  assert.deepEqual(requests, []);
+});
+
+test("threaded create rechecks encryption readiness after retrieving the root", async t => {
+  const { binding, client, requests, save } = fixture(t);
+  save("$parent");
+  const fetchRoomEvent = client.fetchRoomEvent;
+  let roomLoaded = true;
+  const ops = createScopedMessageOperations({
+    ...client,
+    getRoom: (room: string) => roomLoaded ? client.getRoom(room) : null,
+    fetchRoomEvent: async (room: string, id: string) => {
+      const event = await fetchRoomEvent(room, id);
+      roomLoaded = false;
+      return event;
+    },
+  } as never, binding);
+  await assert.rejects(ops.create("blocked", "create", "$parent"), /ROOM_ENCRYPTION_UNAVAILABLE/);
   assert.deepEqual(requests, []);
 });
 

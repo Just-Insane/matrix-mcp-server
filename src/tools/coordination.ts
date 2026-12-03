@@ -159,12 +159,22 @@ export function createScopedMessageOperations(client: ScopedClient, binding: Sco
     if (event.status !== "available" || event.replacesEventId) throw new Error("MESSAGE_UNAVAILABLE");
     return event;
   };
-  const requireEncryptedSend = async () => {
+  const requireLiveRoom = () => {
     // The SDK can send without encryption when the room is absent from its live store.
     const room = client.getRoom(roomId);
-    if (room?.getMyMembership() !== "join" || !(await client.getCrypto()?.isEncryptionEnabledInRoom(roomId))) {
+    if (room?.getMyMembership() !== "join" || !room.hasEncryptionStateEvent()) {
       throw new Error("ROOM_ENCRYPTION_UNAVAILABLE");
     }
+  };
+  const prepareEncryptedSend = async (content: RoomMessageEventContent) => {
+    if (!(await client.getCrypto()?.isEncryptionEnabledInRoom(roomId))) {
+      throw new Error("ROOM_ENCRYPTION_UNAVAILABLE");
+    }
+    requireLiveRoom();
+    return (txnId: string) => {
+      requireLiveRoom();
+      return client.sendEvent(roomId, EventType.RoomMessage, content, txnId);
+    };
   };
   const write = (operationId: string, payload: unknown[], prepare: Parameters<typeof writeOnce>[5]) =>
     writeOnce(operationId, userId, dataDir, hash(JSON.stringify([roomId, ...payload])), "coord_crud_", prepare);
@@ -173,7 +183,6 @@ export function createScopedMessageOperations(client: ScopedClient, binding: Sco
     read,
     create: (message: string, operationId: string, root?: string) =>
       write(operationId, ["create", root ?? null, message, threadRelation], async () => {
-        await requireEncryptedSend();
         const content = { msgtype: MsgType.Text as const, body: message };
         if (root) {
           const target = await readRoomEvent(client, roomId, root);
@@ -184,21 +193,20 @@ export function createScopedMessageOperations(client: ScopedClient, binding: Sco
             "m.in_reply_to": { event_id: root }, is_falling_back: true };
           // The SDK type omits the supported legacy Dendrite relation.
           const threaded = { ...content, "m.relates_to": relation } as RoomMessageEventContent;
-          return txnId => client.sendEvent(roomId, EventType.RoomMessage, threaded, txnId);
+          return prepareEncryptedSend(threaded);
         }
-        return txnId => client.sendEvent(roomId, EventType.RoomMessage, content, txnId);
+        return prepareEncryptedSend(content);
       }),
     edit: (eventId: string, message: string, operationId: string) =>
       write(operationId, ["edit", eventId, message], async () => {
         const event = await writable(eventId);
         if (event.messageType !== "m.text") throw new Error("MESSAGE_UNAVAILABLE");
-        await requireEncryptedSend();
-        return txnId => client.sendEvent(roomId, EventType.RoomMessage, {
+        return prepareEncryptedSend({
           msgtype: MsgType.Text, body: `* ${message}`,
           // Matrix applies new content while retaining the original event's relationship.
           "m.new_content": { msgtype: MsgType.Text, body: message },
           "m.relates_to": { rel_type: RelationType.Replace, event_id: eventId },
-        }, txnId);
+        });
       }),
     redact: (eventId: string, operationId: string) =>
       write(operationId, ["redact", eventId], async () => {
